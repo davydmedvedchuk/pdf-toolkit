@@ -97,6 +97,9 @@ button.b:disabled{opacity:.4;cursor:default}
 .frow input[type=text],.frow select{flex:1.4}
 header a.back,.back{display:inline-flex;align-items:center;min-height:44px;padding:0 6px}
 .row2 button{min-height:44px}
+#tx{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.6);display:grid;place-items:center;padding:14px;overflow:auto}
+#tx[hidden]{display:none}
+#tx textarea{width:100%;height:40vh;resize:vertical;font:400 14px/1.45 var(--mono);padding:10px;border:1.5px solid var(--line2);background:var(--bg);color:var(--ink)}
 </style>
 </head>
 <body>
@@ -115,7 +118,7 @@ header a.back,.back{display:inline-flex;align-items:center;min-height:44px;paddi
     <span>or drop them here · PDF · JPG · PNG · HEIC</span>
   </label>
   <input id="file" type="file" accept="application/pdf,image/jpeg,image/png,image/heic,image/heif,.pdf,.heic,.heif" multiple hidden>
-  <div class="row2"><button id="optB">Options</button><button id="formB" hidden>Fill form</button></div>
+  <div class="row2"><button id="optB">Options</button><button id="txtB" disabled>Get text</button><button id="formB" hidden>Fill form</button></div>
   <div id="err" role="alert"></div>
   <div id="grid" class="grid"></div>
   <div id="empty" class="empty">Add files and their pages appear here. Drag to reorder.</div>
@@ -159,6 +162,13 @@ header a.back,.back{display:inline-flex;align-items:center;min-height:44px;paddi
   <div id="fmBody"></div>
   <small>Filled fields are written into the page and the form is flattened.</small>
   <div class="sgrow"><span class="sp"></span><button class="b" id="fmNo">Cancel</button><button class="b go" id="fmOk">Apply</button></div>
+</div></div>
+<div id="tx" hidden><div class="sgbox">
+  <h3>Text from pages</h3>
+  <label><input type="checkbox" id="txClean" checked> Straighten and clean up first (for crooked or shadowed photos)</label>
+  <textarea id="txOut" placeholder="The text will appear here"></textarea>
+  <small id="txSt">Selected pages, or all if none are selected. Language is set in Options.</small>
+  <div class="sgrow"><button class="b" id="txNo">Close</button><span class="sp"></span><button class="b" id="txCopy" disabled>Copy</button><button class="b" id="txSave" disabled>Save .txt</button><button class="b go" id="txGo">Read text</button></div>
 </div></div>
 <div id="sg" hidden><div class="sgbox">
   <h3>Draw your signature</h3>
@@ -234,6 +244,7 @@ async function addFiles(list) {
 
 /* ---------- UI ---------- */
 function render() {
+  $('txtB').disabled = busy || !pages.length;
   const g = $('grid'); g.innerHTML = '';
   pages.forEach((p, i) => {
     const c = document.createElement('div'); c.className = 'card' + (p.sel ? ' sel' : ''); c.dataset.i = i;
@@ -770,6 +781,68 @@ async function ocrLayer(out, page, r0, p, needed, idx, total) {
     try { await drawLine(out, page, m, bb.x0 / k - ox, bb.y1 / k - oy - h * .2, Math.max(3, h * .8), rgb(0, 0, 0), t, { opacity: 0, fitW: wdt }); } catch (e) { }
   }
 }
+
+/* ---------- plain text out of pages; clean-up is C++ (src/prep.cpp, compiled to prep.wasm) ---------- */
+let prepX = null;
+async function prep() {
+  if (prepX) return prepX;
+  const r = await fetch('prep.wasm'); if (!r.ok) throw new Error('prep.wasm is missing');
+  prepX = (await WebAssembly.instantiate(await r.arrayBuffer(), {})).instance.exports; return prepX;
+}
+async function cleanUp(src) {
+  const x = await prep(), w = src.width, h = src.height, n = w * h;
+  const img = src.getContext('2d').getImageData(0, 0, w, h);
+  x.reset();
+  const pRgba = x.alloc(n * 4); new Uint8Array(x.memory.buffer, pRgba, n * 4).set(img.data);
+  const pGray = x.alloc(n); x.gray_from_rgba(pRgba, pGray, n);
+  const win = Math.max(15, w >> 4) | 1;
+  let pBw = x.alloc(n); x.binarize(pGray, pBw, w, h, win, 0.85);
+  const angle = x.deskew_angle(pBw, w, h);
+  if (Math.abs(angle) >= 0.2) {
+    const pLevel = x.alloc(n); x.rotate_gray(pGray, pLevel, w, h, angle, 255);
+    pBw = x.alloc(n); x.binarize(pLevel, pBw, w, h, win, 0.85);
+  }
+  x.clear_border(pBw, w, h, Math.max(8, Math.round(Math.min(w, h) * 0.02)));
+  x.gray_to_rgba(pBw, pRgba, n);
+  const out = document.createElement('canvas'); out.width = w; out.height = h;
+  out.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(new Uint8Array(x.memory.buffer, pRgba, n * 4)), w, h), 0, 0);
+  return out;
+}
+/* the page as it looks now: edits, crop and rotation applied */
+async function pageImage(p) {
+  const g = await geom(p, 0, false, 200), k = g.base.width / g.W;
+  (p.ann || []).forEach(a => drawAnn(g.base.getContext('2d'), a, k));
+  let cv = p.crop ? cropCanvas(g.base, k, p.crop) : g.base;
+  if (p.kind === 'pdf' && p.rot % 360) {
+    const c = document.createElement('canvas'), side = p.rot % 180;
+    c.width = side ? cv.height : cv.width; c.height = side ? cv.width : cv.height;
+    const x = c.getContext('2d'); x.translate(c.width / 2, c.height / 2); x.rotate(p.rot * Math.PI / 180); x.drawImage(cv, -cv.width / 2, -cv.height / 2); cv = c;
+  }
+  return cv;
+}
+async function readText() {
+  const sel = pages.filter(p => p.sel), list = sel.length ? sel : pages.slice();
+  const say = (t) => { $('txSt').textContent = t; };
+  $('txGo').disabled = true; $('txOut').value = ''; $('txCopy').disabled = $('txSave').disabled = true;
+  try {
+    say('Loading the reader…'); const w = await ocrWorker(opts.lang), parts = [];
+    for (let i = 0; i < list.length; i++) {
+      say(`Reading page ${i + 1} of ${list.length}…`);
+      let cv = await pageImage(list[i]); if ($('txClean').checked) cv = await cleanUp(cv);
+      const { data } = await w.recognize(cv);
+      parts.push((list.length > 1 ? `--- ${i + 1} ---\n` : '') + (data.text || '').trim());
+      $('txOut').value = parts.join('\n\n');
+    }
+    say(`Done. ${list.length} page${list.length > 1 ? 's' : ''} read.`);
+    $('txCopy').disabled = $('txSave').disabled = !$('txOut').value.trim();
+  } catch (e) { say('Could not read: ' + (e.message || e)); }
+  $('txGo').disabled = false;
+}
+$('txtB').onclick = () => { $('txOut').value = ''; $('txCopy').disabled = $('txSave').disabled = true; $('txSt').textContent = 'Selected pages, or all if none are selected. Language is set in Options.'; $('tx').hidden = false; };
+$('txNo').onclick = () => { $('tx').hidden = true; };
+$('txGo').onclick = readText;
+$('txCopy').onclick = async () => { try { await navigator.clipboard.writeText($('txOut').value); $('txSt').textContent = 'Copied.'; } catch (e) { $('txOut').select(); } };
+$('txSave').onclick = () => download(new Blob([$('txOut').value], { type: 'text/plain;charset=utf-8' }), 'text.txt');
 
 /* ---------- translation (the browser's own on-device Translator, Chrome / Edge on desktop) ---------- */
 const TR_LANGS = 'bg cs da de el en es fi fr hr hu id it lt nl no pl pt ro ru sk sl sv tr uk'.split(' ');

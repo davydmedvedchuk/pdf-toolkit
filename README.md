@@ -21,6 +21,7 @@ Drop PDFs and photos onto the page. Every page shows up as a thumbnail. Drag to 
 - **Protected PDFs.** Enter the password and the pages are opened. Because the file cannot be copied page by page, they are saved as images.
 - **HEIC photos.** iPhone photos are accepted and converted on the device.
 - **Make scans searchable (OCR).** Options → OCR adds an invisible text layer to photos and scanned pages, so the text can be searched and selected. English, Portuguese, Russian and Ukrainian. Pages that already have real text are left alone.
+- **Get text.** Read the selected pages (or all of them) as plain text, then copy it or save a `.txt`. Crooked or shadowed photos are straightened and cleaned first (C++ compiled to WebAssembly, `src/prep.cpp`).
 - **Translate (Chrome or Edge on a computer).** Options → Translate to. The browser's own on-device translator does the work, nothing is uploaded. Each line is whited out and the translation is set in the same box, then the page becomes an image. Turn on OCR to keep it searchable. Targets are limited to Latin, Cyrillic and Greek scripts (the built-in font cannot draw Arabic, Hindi, CJK). Firefox and Safari have no such API for websites, so the option is hidden there. Photos and scans are not translated, only pages with real text, line by line, so long sentences can read a little stiff.
 - **Options.** File size (Smaller 150 dpi, Smallest 100 dpi: every page becomes an image), page numbers, and a watermark.
 
