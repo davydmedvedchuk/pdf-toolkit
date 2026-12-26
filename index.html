@@ -151,7 +151,7 @@ header a.back,.back{display:inline-flex;align-items:center;min-height:44px;paddi
   <label><input type="checkbox" id="opN"> Page numbers (1 / 5)</label>
   <label>Watermark <input type="text" id="opW" placeholder="for example DRAFT"></label>
   <label><input type="checkbox" id="opO"> Make scans searchable (OCR)</label>
-  <label>OCR language <select id="opL"><option value="eng+por">English + Portuguese</option><option value="rus+ukr+eng">Russian + Ukrainian + English</option><option value="eng+por+rus+ukr">All four (slower)</option></select></label>
+  <label>OCR language <select id="opL"><option value="eng+por">English + Portuguese</option><option value="rus+ukr+eng">Russian + Ukrainian + English</option><option value="eng+por+rus+ukr">All four (slower)</option><option value="eng">English only</option><option value="por">Portuguese only</option><option value="rus">Russian only</option><option value="ukr">Ukrainian only</option></select></label>
   <small>Adds an invisible text layer to photos and scanned pages, so you can search and select the text. Runs on your device; the first page takes a few seconds to start.</small>
   <label id="opTL" hidden>Translate to <select id="opT"><option value="">Don't translate</option></select></label>
   <small id="opTs" hidden>Chrome or Edge on a computer only. The browser translates on your device. Pages with text become images (the old text is gone), so turn on OCR to keep the new text searchable. Arabic, Hindi, Chinese, Japanese and Korean are not offered because the built-in font cannot draw them.</small>
@@ -165,9 +165,10 @@ header a.back,.back{display:inline-flex;align-items:center;min-height:44px;paddi
 </div></div>
 <div id="tx" hidden><div class="sgbox">
   <h3>Text from pages</h3>
-  <label><input type="checkbox" id="txClean" checked> Straighten and clean up first (for crooked or shadowed photos)</label>
+  <label><input type="checkbox" id="txClean"> Straighten and clean up first (only for crooked or shadowed documents)</label>
+  <label>Language <select id="txL"></select></label>
   <textarea id="txOut" placeholder="The text will appear here"></textarea>
-  <small id="txSt">Selected pages, or all if none are selected. Language is set in Options.</small>
+  <small id="txSt">Selected pages, or all if none are selected. Pick only the languages that are on the page.</small>
   <div class="sgrow"><button class="b" id="txNo">Close</button><span class="sp"></span><button class="b" id="txCopy" disabled>Copy</button><button class="b" id="txSave" disabled>Save .txt</button><button class="b go" id="txGo">Read text</button></div>
 </div></div>
 <div id="sg" hidden><div class="sgbox">
@@ -820,17 +821,26 @@ async function pageImage(p) {
   }
   return cv;
 }
+/* drop what the reader is unsure about: drawings and textures otherwise come out as random letters */
+function plainText(data) {
+  const lines = [];
+  for (const b of data.blocks || []) for (const pa of b.paragraphs || []) for (const l of pa.lines || []) {
+    const t = (l.words || []).filter(w => w.confidence >= 55 && /[\p{L}\p{N}]/u.test(w.text)).map(w => w.text).join(' ');
+    if (t) lines.push(t);
+  }
+  return lines.join('\n');
+}
 async function readText() {
   const sel = pages.filter(p => p.sel), list = sel.length ? sel : pages.slice();
   const say = (t) => { $('txSt').textContent = t; };
   $('txGo').disabled = true; $('txOut').value = ''; $('txCopy').disabled = $('txSave').disabled = true;
   try {
-    say('Loading the reader…'); const w = await ocrWorker(opts.lang), parts = [];
+    say('Loading the reader…'); const w = await ocrWorker($('txL').value), parts = [];
     for (let i = 0; i < list.length; i++) {
       say(`Reading page ${i + 1} of ${list.length}…`);
       let cv = await pageImage(list[i]); if ($('txClean').checked) cv = await cleanUp(cv);
-      const { data } = await w.recognize(cv);
-      parts.push((list.length > 1 ? `--- ${i + 1} ---\n` : '') + (data.text || '').trim());
+      const { data } = await w.recognize(cv, {}, { blocks: true });
+      parts.push((list.length > 1 ? `--- ${i + 1} ---\n` : '') + plainText(data));
       $('txOut').value = parts.join('\n\n');
     }
     say(`Done. ${list.length} page${list.length > 1 ? 's' : ''} read.`);
@@ -838,7 +848,7 @@ async function readText() {
   } catch (e) { say('Could not read: ' + (e.message || e)); }
   $('txGo').disabled = false;
 }
-$('txtB').onclick = () => { $('txOut').value = ''; $('txCopy').disabled = $('txSave').disabled = true; $('txSt').textContent = 'Selected pages, or all if none are selected. Language is set in Options.'; $('tx').hidden = false; };
+$('txtB').onclick = () => { $('txOut').value = ''; $('txCopy').disabled = $('txSave').disabled = true; $('txSt').textContent = 'Selected pages, or all if none are selected. Pick only the languages that are on the page.'; $('txL').innerHTML = $('opL').innerHTML; $('txL').value = opts.lang; $('tx').hidden = false; };
 $('txNo').onclick = () => { $('tx').hidden = true; };
 $('txGo').onclick = readText;
 $('txCopy').onclick = async () => { try { await navigator.clipboard.writeText($('txOut').value); $('txSt').textContent = 'Copied.'; } catch (e) { $('txOut').select(); } };
